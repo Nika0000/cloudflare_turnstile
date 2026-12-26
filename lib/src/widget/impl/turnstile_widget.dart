@@ -616,7 +616,9 @@ class _CloudflareTurnstileState extends State<CloudflareTurnstile> {
         return;
       }
       _ready(false);
-      _addError(TurnstileException(error.description));
+      _addError(
+        TurnstileException(error.description ?? 'Unknown WebView error'),
+      );
     },
     onPermissionRequest: (_, __) async => PermissionResponse(),
   );
