@@ -556,6 +556,7 @@ class _CloudflareTurnstileState extends State<CloudflareTurnstile> {
       _resetWidget();
     },
     onLoadResource: (controller, resource) {
+      dev.log('Loaded resource: ${resource.url}', name: 'cloudflare_turnstile');
       if (_isTurnstileLoaded && _hasError != null) {
         controller.reload();
       }
@@ -609,6 +610,13 @@ class _CloudflareTurnstileState extends State<CloudflareTurnstile> {
     },
     onConsoleMessage: (controller, consoleMessage) {},
     onReceivedError: (controller, request, error) {
+      dev.log(
+        'WebView load error: url=${request.url}, '
+        'mainFrame=${request.isForMainFrame}, '
+        'type=${error.type}, description=${error.description}',
+        name: 'cloudflare_turnstile',
+        level: 900,
+      );
       if (request.isForMainFrame == false) {
         return;
       }
@@ -616,9 +624,14 @@ class _CloudflareTurnstileState extends State<CloudflareTurnstile> {
         return;
       }
       _ready(false);
-      _addError(
-        TurnstileException(error.description ?? 'Unknown WebView error'),
+      // _addError(
+      //   TurnstileException(error.description ?? 'Unknown WebView error'),
+      // );
+      final exception = TurnstileException(
+        error.description ?? 'Turnstile WebView failed to load.',
       );
+      controller?.error = exception;
+      _failToken(exception);
     },
     onPermissionRequest: (_, __) async => PermissionResponse(),
   );
@@ -732,7 +745,12 @@ class _TurnstileInvisible extends CloudflareTurnstile {
       onLoadStop: (_, __) {
         controller?.isWidgetReady = true;
       },
-      onConsoleMessage: (_, __) {},
+      onConsoleMessage: (_, message) {
+        dev.log(
+          'JS ${message.messageLevel}: ${message.message}',
+          name: 'cloudflare_turnstile',
+        );
+      },
       onReceivedError: (_, request, error) {
         if (request.isForMainFrame == false) {
           return;
