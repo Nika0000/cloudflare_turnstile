@@ -38,6 +38,15 @@ const String _source = """
 <body>
    <div id="cf-turnstile"></div>
    <script>
+    let turnstileStarted = false;
+
+    function startTurnstileWhenBridgeReady() {
+      if (turnstileStarted) return;
+
+      const bridge = window.zikzak_inappwebview;
+      if (!bridge || typeof bridge.callHandler !== 'function') return;
+
+      turnstileStarted = true;
       turnstile.ready(function () {
            if (!document.getElementById('cf-turnstile').hasChildNodes()) {
                const widgetId = turnstile.render('#cf-turnstile', {
@@ -66,6 +75,14 @@ const String _source = """
                <TURNSTILE_CREATED>
            }
         });
+      }
+
+      window.addEventListener(
+        'flutterInAppWebViewPlatformReady',
+        startTurnstileWhenBridgeReady,
+        { once: true }
+      );
+      startTurnstileWhenBridgeReady();
 
    </script>
    <style>
