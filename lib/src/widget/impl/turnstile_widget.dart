@@ -725,8 +725,6 @@ class _TurnstileInvisible extends CloudflareTurnstile {
     }
 
     PlatformInAppWebViewController.debugLoggingSettings.enabled = false;
-    _completer = Completer<dynamic>();
-
     final data = buildHTML(
       siteKey: siteKey,
       action: action,
@@ -800,7 +798,7 @@ class _TurnstileInvisible extends CloudflareTurnstile {
   }
 
   late HeadlessInAppWebView _view;
-  Completer<dynamic>? _completer;
+  Completer<String?>? _completer;
   bool _isRendered = false;
   Timer? _scriptLoadTimer;
   Timer? _tokenTimer;
@@ -853,13 +851,6 @@ class _TurnstileInvisible extends CloudflareTurnstile {
   }
 
   Completer<String?> _newTokenRequest() {
-    final previous = _completer;
-    if (previous != null && !previous.isCompleted) {
-      _failToken(
-        StateError('A Turnstile token request is already in progress.'),
-      );
-    }
-
     _cancelTimers();
     final pending = Completer<String?>();
     _completer = pending;
@@ -966,6 +957,11 @@ class _TurnstileInvisible extends CloudflareTurnstile {
 
   @override
   Future<String?> getToken() {
+    final active = _completer;
+    if (active != null && !active.isCompleted) {
+      return active.future;
+    }
+
     final pending = _newTokenRequest();
     unawaited(_runTokenRequest(pending));
     return pending.future;
@@ -981,6 +977,12 @@ class _TurnstileInvisible extends CloudflareTurnstile {
 
   @override
   Future<void> refresh({bool forceRefresh = true}) async {
+    final active = _completer;
+    if (active != null && !active.isCompleted) {
+      await active.future;
+      return;
+    }
+
     if (!_view.isRunning() || forceRefresh) {
       await getToken();
     } else if (controller!.isWidgetReady) {
