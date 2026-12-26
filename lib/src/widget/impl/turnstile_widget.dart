@@ -740,7 +740,7 @@ class _TurnstileInvisible extends CloudflareTurnstile {
         if (error.type == WebResourceErrorType.CANNOT_CONNECT_TO_HOST) {
           return;
         }
-        controller?.error = TurnstileException(error.description);
+        controller?.error = TurnstileException(error.description ?? 'Verification failed. Please try again.');
         if (!_completer!.isCompleted) {
           _completer?.completeError(error);
         }
