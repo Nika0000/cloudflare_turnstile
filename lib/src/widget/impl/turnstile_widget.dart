@@ -737,13 +737,11 @@ class _TurnstileInvisible extends CloudflareTurnstile {
         if (request.isForMainFrame == false) {
           return;
         }
-        if (error.type == WebResourceErrorType.CANNOT_CONNECT_TO_HOST) {
-          return;
-        }
-        controller?.error = TurnstileException(error.description ?? 'Verification failed. Please try again.');
-        if (!_completer!.isCompleted) {
-          _completer?.completeError(error);
-        }
+        final exception = TurnstileException(
+          error.description ?? 'Turnstile WebView failed to load.',
+        );
+        controller?.error = exception;
+        _failToken(exception);
       },
       onPermissionRequest: (_, __) async => PermissionResponse(),
     );
@@ -753,6 +751,42 @@ class _TurnstileInvisible extends CloudflareTurnstile {
   Completer<dynamic>? _completer;
   bool _isRendered = false;
   Timer? _scriptLoadTimer;
+  Timer? _tokenTimer;
+
+  void _cancelTimers() {
+    _scriptLoadTimer?.cancel();
+    _scriptLoadTimer = null;
+    _tokenTimer?.cancel();
+    _tokenTimer = null;
+  }
+
+  void _completeToken(String? token) {
+    final pending = _completer;
+    if (pending == null || pending.isCompleted) return;
+
+    _cancelTimers();
+    pending.complete(token);
+  }
+
+  void _failToken(Object error) {
+    final pending = _completer;
+    if (pending == null || pending.isCompleted) return;
+
+    _cancelTimers();
+    pending.completeError(error);
+  }
+
+  void _startTokenTimer() {
+    _tokenTimer?.cancel();
+    final pending = _completer;
+    if (pending == null || pending.isCompleted) return;
+
+    _tokenTimer = Timer(const Duration(seconds: 12), () {
+      _failToken(
+        TimeoutException('Turnstile rendered but did not return a token.'),
+      );
+    });
+  }
 
   void _createChannels(InAppWebViewController wController) {
     wController
@@ -761,10 +795,8 @@ class _TurnstileInvisible extends CloudflareTurnstile {
         callback: (List<dynamic> args) {
           final token = args[0] as String;
           controller?.token = token;
+          _completeToken(token);
           onTokenReceived?.call(token);
-          if (!_completer!.isCompleted) {
-            _completer?.complete(token);
-          }
         },
       )
       ..addJavaScriptHandler(
@@ -772,10 +804,7 @@ class _TurnstileInvisible extends CloudflareTurnstile {
         callback: (List<dynamic> args) {
           final errorCode = int.tryParse(args[0] as String);
           final error = TurnstileException.fromCode(errorCode ?? -1);
-
-          if (!_completer!.isCompleted) {
-            _completer?.completeError(error);
-          }
+          _failToken(error);
         },
       )
       ..addJavaScriptHandler(
@@ -784,16 +813,15 @@ class _TurnstileInvisible extends CloudflareTurnstile {
           controller!.widgetId = args[0] as String;
           _isRendered = true;
           _scriptLoadTimer?.cancel();
+          _scriptLoadTimer = null;
+          _startTokenTimer();
         },
       )
       ..addJavaScriptHandler(
         handlerName: 'TokenExpired',
         callback: (List<dynamic> message) {
-          // Handle token expiration logic here
+          _completeToken(null);
           onTokenExpired?.call();
-          if (!_completer!.isCompleted) {
-            _completer?.complete(null);
-          }
         },
       );
   }
@@ -810,12 +838,19 @@ class _TurnstileInvisible extends CloudflareTurnstile {
       await controller!.refreshToken();
     }
 
-    _scriptLoadTimer?.cancel();
-    _scriptLoadTimer = Timer(const Duration(milliseconds: 8000), () {
-      if (!_isRendered) {
+    if (_isRendered) {
+      _startTokenTimer();
+    } else {
+      _scriptLoadTimer?.cancel();
+      _scriptLoadTimer = Timer(const Duration(seconds: 8), () {
+        if (_isRendered) return;
+
+        _failToken(
+          TimeoutException('Turnstile widget did not render within 8 seconds.'),
+        );
         onTimeout?.call();
-      }
-    });
+      });
+    }
 
     return _completer!.future as Future<String?>;
   }
@@ -854,7 +889,8 @@ class _TurnstileInvisible extends CloudflareTurnstile {
 
   @override
   Future<void> dispose() async {
-    _scriptLoadTimer?.cancel();
+    _failToken(StateError('Turnstile was disposed before returning a token.'));
+    _cancelTimers();
     await _view.dispose();
   }
 }
