@@ -624,14 +624,9 @@ class _CloudflareTurnstileState extends State<CloudflareTurnstile> {
         return;
       }
       _ready(false);
-      // _addError(
-      //   TurnstileException(error.description ?? 'Unknown WebView error'),
-      // );
-      final exception = TurnstileException(
-        error.description ?? 'Turnstile WebView failed to load.',
+      _addError(
+        TurnstileException(error.description ?? 'Unknown WebView error'),
       );
-      controller?.error = exception;
-      _failToken(exception);
     },
     onPermissionRequest: (_, __) async => PermissionResponse(),
   );
@@ -751,7 +746,29 @@ class _TurnstileInvisible extends CloudflareTurnstile {
           name: 'cloudflare_turnstile',
         );
       },
+      onLoadResource: (_, resource) {
+        dev.log(
+          'Loaded headless WebView resource: ${resource.url}',
+          name: 'cloudflare_turnstile',
+        );
+      },
+      onReceivedHttpError: (_, request, response) {
+        dev.log(
+          'Headless WebView HTTP error: url=${request.url}, '
+          'mainFrame=${request.isForMainFrame}, '
+          'status=${response.statusCode}, reason=${response.reasonPhrase}',
+          name: 'cloudflare_turnstile',
+          level: 900,
+        );
+      },
       onReceivedError: (_, request, error) {
+        dev.log(
+          'Headless WebView load error: url=${request.url}, '
+          'mainFrame=${request.isForMainFrame}, '
+          'type=${error.type}, description=${error.description}',
+          name: 'cloudflare_turnstile',
+          level: 900,
+        );
         if (request.isForMainFrame == false) {
           return;
         }
@@ -806,6 +823,87 @@ class _TurnstileInvisible extends CloudflareTurnstile {
     });
   }
 
+  void _startScriptLoadTimer() {
+    _scriptLoadTimer?.cancel();
+    _scriptLoadTimer = Timer(const Duration(seconds: 8), () {
+      if (_isRendered) return;
+
+      _failToken(
+        TimeoutException('Turnstile widget did not render within 8 seconds.'),
+      );
+      onTimeout?.call();
+    });
+  }
+
+  Completer<String?> _newTokenRequest() {
+    final previous = _completer;
+    if (previous != null && !previous.isCompleted) {
+      _failToken(
+        StateError('A Turnstile token request is already in progress.'),
+      );
+    }
+
+    _cancelTimers();
+    final pending = Completer<String?>();
+    _completer = pending;
+
+    if (_isRendered) {
+      _startTokenTimer();
+    } else {
+      _startScriptLoadTimer();
+    }
+
+    return pending;
+  }
+
+  Future<void> _runTokenRequest(Completer<String?> pending) async {
+    try {
+      if (!_view.isRunning()) {
+        await _view.run();
+      }
+
+      if (pending.isCompleted) return;
+
+      if (token != null) {
+        await controller!.refreshToken();
+      }
+    } catch (error, stackTrace) {
+      dev.log(
+        'Failed while starting the headless Turnstile token request.',
+        name: 'cloudflare_turnstile',
+        error: error,
+        stackTrace: stackTrace,
+        level: 1000,
+      );
+      _failToken(error);
+    }
+  }
+
+  Future<void> _runRefreshRequest(Completer<String?> pending) async {
+    try {
+      if (pending.isCompleted) return;
+
+      if (token != null && !await controller!.isExpired()) {
+        if (!pending.isCompleted) {
+          _completeToken(token);
+        }
+        return;
+      }
+
+      if (pending.isCompleted) return;
+      await controller!.refreshToken();
+    } catch (error, stackTrace) {
+      dev.log(
+        'Failed while refreshing the headless Turnstile token.',
+        name: 'cloudflare_turnstile',
+        error: error,
+        stackTrace: stackTrace,
+        level: 1000,
+      );
+      _failToken(error);
+    }
+  }
+
   void _createChannels(InAppWebViewController wController) {
     wController
       ..addJavaScriptHandler(
@@ -821,6 +919,11 @@ class _TurnstileInvisible extends CloudflareTurnstile {
         handlerName: 'TurnstileError',
         callback: (List<dynamic> args) {
           final errorCode = int.tryParse(args[0] as String);
+          dev.log(
+            'Turnstile JavaScript error code: $errorCode',
+            name: 'cloudflare_turnstile',
+            level: 900,
+          );
           final error = TurnstileException.fromCode(errorCode ?? -1);
           _failToken(error);
         },
@@ -845,32 +948,10 @@ class _TurnstileInvisible extends CloudflareTurnstile {
   }
 
   @override
-  Future<String?> getToken() async {
-    _completer = Completer<String?>();
-
-    if (!_view.isRunning()) {
-      await _view.run();
-    }
-
-    if (token != null) {
-      await controller!.refreshToken();
-    }
-
-    if (_isRendered) {
-      _startTokenTimer();
-    } else {
-      _scriptLoadTimer?.cancel();
-      _scriptLoadTimer = Timer(const Duration(seconds: 8), () {
-        if (_isRendered) return;
-
-        _failToken(
-          TimeoutException('Turnstile widget did not render within 8 seconds.'),
-        );
-        onTimeout?.call();
-      });
-    }
-
-    return _completer!.future as Future<String?>;
+  Future<String?> getToken() {
+    final pending = _newTokenRequest();
+    unawaited(_runTokenRequest(pending));
+    return pending.future;
   }
 
   @override
@@ -886,19 +967,9 @@ class _TurnstileInvisible extends CloudflareTurnstile {
     if (!_view.isRunning() || forceRefresh) {
       await getToken();
     } else if (controller!.isWidgetReady) {
-      _completer = Completer<String?>();
-
-      if (token != null) {
-        if (!await controller!.isExpired()) {
-          if (!_completer!.isCompleted) {
-            _completer?.complete(token);
-            return _completer!.future;
-          }
-        }
-      }
-
-      await controller?.refreshToken();
-      return _completer!.future;
+      final pending = _newTokenRequest();
+      unawaited(_runRefreshRequest(pending));
+      await pending.future;
     }
   }
 
