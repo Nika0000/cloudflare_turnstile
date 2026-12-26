@@ -17,7 +17,8 @@ const String _errorJSHandler =
 const String _tokenExpiredJSHandler =
     'window.zikzak_inappwebview.callHandler(`TokenExpired`);';
 const String _widgetCreatedJSHandler =
-    'window.zikzak_inappwebview.callHandler(`TurnstileWidgetId`, widgetId);';
+    'window.zikzak_inappwebview.callHandler(`TurnstileWidgetId`, widgetId).catch('
+    '(error) => console.error(`[Turnstile] Widget ID bridge call failed:`, error));';
 
 const String _source = """
 <!DOCTYPE html>
@@ -44,12 +45,23 @@ const String _source = """
       if (turnstileStarted) return;
 
       const bridge = window.zikzak_inappwebview;
-      if (!bridge || typeof bridge.callHandler !== 'function') return;
+      console.log('[Turnstile] bridge callHandler:', typeof bridge?.callHandler);
+      if (!bridge || typeof bridge.callHandler !== 'function') {
+        console.error('[Turnstile] WebView bridge is not ready.');
+        return;
+      }
+
+      console.log('[Turnstile] render API:', typeof window.turnstile?.render);
+      if (typeof window.turnstile?.render !== 'function') {
+        console.error('[Turnstile] Cloudflare Turnstile render API is unavailable.');
+        return;
+      }
 
       turnstileStarted = true;
       turnstile.ready(function () {
            if (!document.getElementById('cf-turnstile').hasChildNodes()) {
-               const widgetId = turnstile.render('#cf-turnstile', {
+             try {
+               const widgetId = window.turnstile.render('#cf-turnstile', {
                   sitekey: '<TURNSTILE_SITE_KEY>',
                   action: '<TURNSTILE_ACTION>',
                   cData: '<TURNSTILE_CDATA>',
@@ -72,7 +84,20 @@ const String _source = """
                   }
                });
 
+               console.log(
+                 '[Turnstile] render returned widget ID:',
+                 widgetId,
+                 typeof widgetId
+               );
+               if (typeof widgetId !== 'string') {
+                 console.error('[Turnstile] render() did not return a string widget ID.');
+                 return;
+               }
+
                <TURNSTILE_CREATED>
+             } catch (error) {
+               console.error('[Turnstile] render() threw an error:', error);
+             }
            }
         });
       }
