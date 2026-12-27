@@ -59,8 +59,10 @@ const String _source = """
 
       turnstileStarted = true;
       turnstile.ready(function () {
+           console.log('[Turnstile] turnstile.ready callback fired.');
            if (!document.getElementById('cf-turnstile').hasChildNodes()) {
              try {
+               console.log('[Turnstile] calling turnstile.render.');
                const widgetId = window.turnstile.render('#cf-turnstile', {
                   sitekey: '<TURNSTILE_SITE_KEY>',
                   action: '<TURNSTILE_ACTION>',
